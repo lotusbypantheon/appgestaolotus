@@ -50,16 +50,20 @@ const b64e=u=>{let s='';const a=new Uint8Array(u);for(let i=0;i<a.length;i+=8192
 const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
 document.getElementById('ft').textContent='Dados atualizados em '+PAYLOAD.gen;
 const b64dA=s=>b64d(s).buffer;
-async function openWithPriv(pk8){
+const LX_SHELL='<!DOCTYPE html>\n'+document.documentElement.outerHTML;
+const LXME={pk8:null,uh:null,un:null};
+async function openWithPriv(pk8,uh,un){
   const priv=await crypto.subtle.importKey('pkcs8',pk8,{name:'RSA-OAEP',hash:'SHA-256'},false,['decrypt']);
   const raw=await crypto.subtle.decrypt({name:'RSA-OAEP'},priv,b64d(PAYLOAD.ek));
   const K=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
   const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64d(PAYLOAD.iv)},K,b64d(PAYLOAD.ct));
-  const html=dec.decode(pt);document.open();document.write(html);document.close();
+  const html=dec.decode(pt);LXME.pk8=new Uint8Array(pk8);if(uh)LXME.uh=uh;if(un)LXME.un=un;
+  document.open();document.write(html);document.close();
+  setTimeout(()=>{try{LXA.mount();}catch(x){console.error(x);}},400);
 }
 const KEY='lotusAnalytics:'+PAYLOAD.kid;
-if(location.hash==='#sair'){try{Object.keys(localStorage).filter(k=>k.startsWith('lotusAnalytics:')).forEach(k=>localStorage.removeItem(k));}catch(e){}history.replaceState(null,'',location.pathname);}
-else{try{const s=localStorage.getItem(KEY);if(s)openWithPriv(b64d(s)).catch(()=>localStorage.removeItem(KEY));}catch(e){}}
+if(location.hash==='#sair'){try{Object.keys(localStorage).filter(k=>k.startsWith('lotusAnalytics:')&&!k.startsWith('lotusAnalytics:gh')).forEach(k=>localStorage.removeItem(k));}catch(e){}history.replaceState(null,'',location.pathname);}
+else{try{const s=localStorage.getItem(KEY);if(s){let m={};try{m=JSON.parse(localStorage.getItem(KEY+':me')||'{}');}catch(x){}openWithPriv(b64d(s),m.uh,m.un).catch(()=>localStorage.removeItem(KEY));}}catch(e){}}
 document.getElementById('f').onsubmit=async ev=>{ev.preventDefault();const e=document.getElementById('e'),b=document.getElementById('b');e.textContent='';b.disabled=true;b.textContent='Abrindo…';
   try{const u=document.getElementById('u').value.trim().toLowerCase(),p=document.getElementById('p').value;
     const uh=hex(await crypto.subtle.digest('SHA-256',enc.encode('lotus:'+u)));
@@ -67,10 +71,177 @@ document.getElementById('f').onsubmit=async ev=>{ev.preventDefault();const e=doc
     const base=await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveKey']);
     const kek=await crypto.subtle.deriveKey({name:'PBKDF2',salt:b64d(ent.salt),iterations:PAYLOAD.it,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['decrypt']);
     const pk8=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64d(ent.iv)},kek,b64d(ent.wk));
-    if(document.getElementById('k').checked){try{localStorage.setItem(KEY,b64e(pk8));}catch(x){}}
-    await openWithPriv(new Uint8Array(pk8));
+    if(document.getElementById('k').checked){try{localStorage.setItem(KEY,b64e(pk8));localStorage.setItem(KEY+':me',JSON.stringify({uh,un:u}));}catch(x){}}
+    await openWithPriv(new Uint8Array(pk8),uh,u);
   }catch(x){e.textContent='Usuário ou senha incorretos.';b.disabled=false;b.textContent='Entrar';}
 };
+const LXA=(()=>{
+/* ===== Gerenciar usuários (dentro do site) ===== */
+const GHK='lotusAnalytics:gh';
+let USERS=null,DIRTY=false;
+async function hashU(u){return hex(await crypto.subtle.digest('SHA-256',enc.encode('lotus:'+u)));}
+async function pubKey(){return crypto.subtle.importKey('spki',b64d(PAYLOAD.pub),{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']);}
+async function privKey(){return crypto.subtle.importKey('pkcs8',LXME.pk8,{name:'RSA-OAEP',hash:'SHA-256'},false,['decrypt']);}
+async function encLabel(u){return b64e(await crypto.subtle.encrypt({name:'RSA-OAEP'},await pubKey(),enc.encode(u)));}
+async function decLabel(n){try{return dec.decode(await crypto.subtle.decrypt({name:'RSA-OAEP'},await privKey(),b64d(n)));}catch(e){return null;}}
+async function wrapFor(p){
+  const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+  const base=await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveKey']);
+  const kek=await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:PAYLOAD.it,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt']);
+  const wk=await crypto.subtle.encrypt({name:'AES-GCM',iv},kek,LXME.pk8);
+  return {salt:b64e(salt),iv:b64e(iv),wk:b64e(wk)};
+}
+const isAdm=x=>!x||x.a!==0;
+function meEnt(){return (USERS||PAYLOAD.users).find(x=>x.u===LXME.uh);}
+function mountAdmin(){
+  if(!LXME.pk8||document.getElementById('lxa-btn'))return;
+  if(!isAdm(meEnt()))return;
+  const st=document.createElement('style');
+  st.textContent=`#lxa-btn{position:fixed;right:14px;bottom:14px;z-index:99998;display:flex;align-items:center;gap:6px;padding:9px 13px;border-radius:999px;border:1px solid rgba(201,163,94,.55);background:#0e1828;color:#c9a35e;font:600 13px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+#lxa-bg{position:fixed;inset:0;z-index:99999;background:rgba(5,10,20,.65);display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:24px 12px}
+#lxa{width:100%;max-width:520px;background:#0e1828;color:#e9edf3;border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:20px;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+#lxa h2{margin:0 0 2px;font-size:17px;color:#f3eee4}#lxa h3{margin:20px 0 8px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#c9a35e}
+#lxa .s{color:#8d99ab;font-size:12.5px;margin:0 0 6px}
+#lxa input[type=text],#lxa input[type=password]{width:100%;box-sizing:border-box;padding:10px 12px;margin:4px 0 8px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#fff;font-size:15px}
+#lxa button{padding:9px 13px;border-radius:9px;border:1px solid rgba(255,255,255,.18);background:transparent;color:#e9edf3;font-weight:600;font-size:13px;cursor:pointer}
+#lxa button.g{background:#c9a35e;border-color:#c9a35e;color:#0e1828}#lxa button.r{color:#ff8a80;border-color:rgba(255,138,128,.4)}
+#lxa .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#lxa .u{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.08)}
+#lxa .u b{font-weight:600}#lxa .tag{font-size:11px;padding:2px 7px;border-radius:99px;background:rgba(201,163,94,.15);color:#c9a35e;margin-left:6px}
+#lxa .msg{min-height:18px;font-size:13px;margin-top:8px}#lxa .ok{color:#8fd19e}#lxa .bad{color:#ff8a80}
+#lxa label.c{display:flex;gap:8px;align-items:center;font-size:13px;color:#aab4c3;margin:2px 0 8px}
+#lxa details{margin-top:6px;font-size:12.5px;color:#aab4c3}#lxa details li{margin:3px 0}
+#lxa .x{float:right;border:0;font-size:20px;line-height:1;padding:0 4px;color:#8d99ab}`;
+  document.head.appendChild(st);
+  const b=document.createElement('button');b.id='lxa-btn';b.type='button';
+  b.innerHTML='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7"/><path d="M19 8v6M16 11h6"/></svg>Usuários';
+  document.body.appendChild(b);
+  const bg=document.createElement('div');bg.id='lxa-bg';
+  const gh=(()=>{try{return JSON.parse(localStorage.getItem(GHK)||'{}');}catch(e){return {};}})();
+  const seg=location.pathname.split('/').filter(Boolean);
+  const defRepo=location.hostname.endsWith('github.io')?location.hostname.split('.')[0]+'/'+(seg[0]||location.hostname):'';
+  bg.innerHTML=`<div id="lxa" role="dialog" aria-label="Usuários">
+<button class="x" id="lxa-x" type="button" aria-label="Fechar">×</button>
+<h2>Usuários de acesso</h2><p class="s">Quem pode entrar no Lótus Analytics. As senhas nunca saem deste aparelho: o site guarda só a chave protegida por cada senha.</p>
+<div id="lxa-list"></div>
+<h3>Novo usuário</h3>
+<input type="text" id="lxa-nu" placeholder="Usuário (ex.: marcos)" autocomplete="off" autocapitalize="none">
+<input type="password" id="lxa-np" placeholder="Senha (mínimo 8 caracteres)" autocomplete="new-password">
+<input type="password" id="lxa-np2" placeholder="Repetir senha" autocomplete="new-password">
+<label class="c"><input type="checkbox" id="lxa-na"> Pode cadastrar e remover usuários</label>
+<div class="row"><button class="g" id="lxa-add" type="button">Adicionar</button></div>
+<div class="msg" id="lxa-m1"></div>
+<h3>Salvar alterações no site</h3>
+<p class="s" id="lxa-pend">Nenhuma alteração pendente.</p>
+<input type="text" id="lxa-repo" placeholder="dono/repositório" value="${(gh.repo||defRepo).replace(/"/g,'')}" autocomplete="off" autocapitalize="none">
+<input type="password" id="lxa-tok" placeholder="Token do GitHub" value="" autocomplete="off">
+<label class="c"><input type="checkbox" id="lxa-rem" ${gh.t?'checked':''}> Lembrar o token neste aparelho</label>
+<div class="row"><button class="g" id="lxa-save" type="button">Salvar no GitHub</button><button id="lxa-dl" type="button">Baixar index.html</button></div>
+<div class="msg" id="lxa-m2"></div>
+<details><summary>Como criar o token do GitHub (uma vez só)</summary><ol>
+<li>No GitHub: foto do perfil › <b>Settings</b> › <b>Developer settings</b> › <b>Personal access tokens</b> › <b>Fine-grained tokens</b> › <b>Generate new token</b>.</li>
+<li>Em <b>Repository access</b>, escolha <b>Only select repositories</b> e marque só o repositório do Lótus.</li>
+<li>Em <b>Permissions › Repository permissions › Contents</b>, escolha <b>Read and write</b>.</li>
+<li>Gere, copie e cole no campo acima. Sem token, use “Baixar index.html” e suba o arquivo no GitHub manualmente.</li></ol></details>
+<p class="s" style="margin-top:14px">Remover alguém impede o login com senha na nova versão do site. Se a pessoa marcou “Manter conectado” num aparelho, peça para ela sair (ou gere tudo de novo pelo gerador) para cortar o acesso de vez.</p>
+<div class="row" style="margin-top:10px"><button id="lxa-out" type="button">Sair da conta</button></div>
+</div>`;
+  document.body.appendChild(bg);
+  if(gh.t)document.getElementById('lxa-tok').value=gh.t;
+  const $=i=>document.getElementById(i);
+  const msg=(i,t,ok)=>{$(i).className='msg '+(ok?'ok':'bad');$(i).textContent=t;};
+  b.onclick=()=>{bg.style.display='flex';render();};
+  $('lxa-x').onclick=()=>{bg.style.display='none';};
+  bg.onclick=e=>{if(e.target===bg)bg.style.display='none';};
+  $('lxa-out').onclick=()=>{location.href=location.pathname+'#sair';location.reload();};
+  if(!USERS)USERS=PAYLOAD.users.map(x=>Object.assign({},x));
+  const pend=()=>{$('lxa-pend').textContent=DIRTY?'Há alterações não salvas. Salve no GitHub ou baixe o index.html para valerem.':'Nenhuma alteração pendente.';};
+  async function render(){
+    const L=$('lxa-list');L.innerHTML='';
+    for(const x of USERS){
+      let nm=x.n?await decLabel(x.n):null;const self=x.u===LXME.uh;
+      if(!nm)nm=self&&LXME.un?LXME.un:(self?'você':'(usuário sem nome)');
+      const d=document.createElement('div');d.className='u';
+      const l=document.createElement('div');const bb=document.createElement('b');bb.textContent=nm;l.appendChild(bb);
+      if(isAdm(x)){const t=document.createElement('span');t.className='tag';t.textContent='admin';l.appendChild(t);}
+      if(self){const t=document.createElement('span');t.className='tag';t.textContent='você';l.appendChild(t);}
+      const r=document.createElement('div');r.className='row';
+      const pw=document.createElement('button');pw.type='button';pw.textContent=self?'Trocar senha':'Nova senha';
+      pw.onclick=async()=>{const p=prompt('Nova senha para "'+nm+'" (mínimo 8 caracteres):');if(p==null)return;
+        if(p.length<8){msg('lxa-m1','A senha precisa ter pelo menos 8 caracteres.');return;}
+        const p2=prompt('Repita a nova senha:');if(p2!==p){msg('lxa-m1','As senhas não conferem.');return;}
+        Object.assign(x,await wrapFor(p));DIRTY=true;pend();msg('lxa-m1','Senha de "'+nm+'" alterada. Falta salvar.',1);};
+      r.appendChild(pw);
+      if(!self){const rm=document.createElement('button');rm.type='button';rm.className='r';rm.textContent='Remover';
+        rm.onclick=()=>{if(USERS.filter(isAdm).length<=1&&isAdm(x)){msg('lxa-m1','Precisa ficar pelo menos um admin.');return;}
+          if(!confirm('Remover "'+nm+'"?'))return;USERS=USERS.filter(y=>y!==x);DIRTY=true;pend();render();msg('lxa-m1','"'+nm+'" removido. Falta salvar.',1);};
+        r.appendChild(rm);}
+      d.appendChild(l);d.appendChild(r);L.appendChild(d);
+    }
+    pend();
+  }
+  $('lxa-add').onclick=async()=>{
+    const u=$('lxa-nu').value.trim().toLowerCase(),p=$('lxa-np').value,p2=$('lxa-np2').value;
+    if(!u){msg('lxa-m1','Preencha o usuário.');return;}
+    if(p.length<8){msg('lxa-m1','A senha precisa ter pelo menos 8 caracteres.');return;}
+    if(p!==p2){msg('lxa-m1','As senhas não conferem.');return;}
+    const uh=await hashU(u);if(USERS.some(x=>x.u===uh)){msg('lxa-m1','Esse usuário já existe.');return;}
+    $('lxa-add').disabled=true;
+    try{const w=await wrapFor(p);USERS.push(Object.assign({u:uh},w,{n:await encLabel(u),a:$('lxa-na').checked?1:0}));
+      $('lxa-nu').value=$('lxa-np').value=$('lxa-np2').value='';$('lxa-na').checked=false;DIRTY=true;await render();
+      msg('lxa-m1','"'+u+'" adicionado. Agora salve no GitHub (ou baixe o index.html).',1);}
+    finally{$('lxa-add').disabled=false;}
+  };
+  async function finalUsers(){
+    const me=USERS.find(x=>x.u===LXME.uh);if(me&&!me.n&&LXME.un)me.n=await encLabel(LXME.un);
+    return USERS;
+  }
+  async function buildFile(remoteText){
+    let src=remoteText;
+    if(!src){try{const r=await fetch(location.pathname+'?nocache='+Date.now(),{cache:'no-store'});if(r.ok)src=await r.text();}catch(e){}}
+    if(!src||src.indexOf('const PAYLOAD=')<0)src=LX_SHELL;
+    const i=src.indexOf('const PAYLOAD=')+14,j=src.indexOf(';\nconst enc=',i);
+    const P=JSON.parse(src.slice(i,j));
+    if(P.kid!==PAYLOAD.kid)throw new Error('O site foi gerado de novo com outra chave. Recarregue a página e tente outra vez.');
+    P.users=await finalUsers();
+    return src.slice(0,i)+JSON.stringify(P)+src.slice(j);
+  }
+  $('lxa-dl').onclick=async()=>{
+    try{const t=await buildFile();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/html'}));a.download='index.html';document.body.appendChild(a);a.click();a.remove();
+      msg('lxa-m2','index.html baixado. Suba ele no GitHub no lugar do atual.',1);}catch(e){msg('lxa-m2',e.message||'Não consegui gerar o arquivo.');}
+  };
+  $('lxa-save').onclick=async()=>{
+    const repo=$('lxa-repo').value.trim().replace(/^https?:\/\/github\.com\//,'').replace(/\/$/,''),tok=$('lxa-tok').value.trim();
+    if(!/^[\w.-]+\/[\w.-]+$/.test(repo)){msg('lxa-m2','Informe o repositório no formato dono/repositório.');return;}
+    if(!tok){msg('lxa-m2','Cole o token do GitHub (veja como criar abaixo) ou use “Baixar index.html”.');return;}
+    try{localStorage.setItem(GHK,JSON.stringify($('lxa-rem').checked?{repo,t:tok}:{repo}));}catch(e){}
+    const sub=location.pathname.split('/').filter(Boolean).slice(location.hostname.endsWith('github.io')?1:0);
+    let path=sub.join('/');if(!path||!/\.html?$/.test(path))path=(path?path+'/':'')+'index.html';
+    const api='https://api.github.com/repos/'+repo+'/contents/'+path.split('/').map(encodeURIComponent).join('/');
+    const H={'Authorization':'Bearer '+tok,'Accept':'application/vnd.github+json'};
+    $('lxa-save').disabled=true;msg('lxa-m2','Salvando…',1);
+    try{
+      const g=await fetch(api+'?t='+Date.now(),{headers:H,cache:'no-store'});
+      if(g.status===401)throw new Error('Token inválido ou expirado.');
+      if(g.status===404)throw new Error('Não achei '+path+' em '+repo+'. Confira o repositório e se o token tem acesso a ele.');
+      if(!g.ok)throw new Error('GitHub respondeu '+g.status+'.');
+      const meta=await g.json();
+      let remote=null;
+      if(meta.content){try{remote=dec.decode(b64d(meta.content.replace(/\s/g,'')));}catch(e){}}
+      if(!remote&&meta.download_url){try{const r=await fetch(meta.download_url,{cache:'no-store'});if(r.ok)remote=await r.text();}catch(e){}}
+      const text=await buildFile(remote);
+      const p=await fetch(api,{method:'PUT',headers:Object.assign({'Content-Type':'application/json'},H),body:JSON.stringify({message:'Lótus Analytics: atualiza usuários de acesso',content:b64e(enc.encode(text)),sha:meta.sha})});
+      if(p.status===403||p.status===404)throw new Error('O token não tem permissão de escrita (Contents: Read and write) nesse repositório.');
+      if(p.status===409)throw new Error('O arquivo mudou no GitHub enquanto você editava. Tente salvar de novo.');
+      if(!p.ok)throw new Error('GitHub respondeu '+p.status+' ao salvar.');
+      PAYLOAD.users=USERS.map(x=>Object.assign({},x));DIRTY=false;pend();
+      msg('lxa-m2','Salvo! Em 1 a 5 minutos o site já aceita os novos acessos.',1);
+    }catch(e){msg('lxa-m2',e.message||'Não consegui salvar no GitHub.');}
+    finally{$('lxa-save').disabled=false;}
+  };
+}
+
+return {mount:mountAdmin};})();
 </script>
 </body>
 </html>
